@@ -1,0 +1,38 @@
+body {
+    background: #111;
+    color: white;
+    font-family: Arial;
+}
+
+.container {
+    width: 600px;
+    margin: auto;
+    background: #222;
+    padding: 20px;
+    border-radius: 10px;
+    margin-top: 30px;
+}
+
+label {
+    display: block;
+    margin-top: 10px;
+}
+
+input {
+    width: 100%;
+    padding: 8px;
+    margin-top: 4px;
+    border-radius: 6px;
+    border: none;
+}
+
+button {
+    width: 100%;
+    margin-top: 20px;
+    padding: 12px;
+    background: dodgerblue;
+    border: none;
+    color: white;
+    border-radius: 6px;
+    cursor: pointer;
+}
