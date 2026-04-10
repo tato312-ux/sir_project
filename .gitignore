@@ -1,5 +1,27 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+
+# Virtual environments
+venv/
+.venv/
 web/venv/
 web/__pycache__/
-*.pyc
+
+# C / compiled binaries
+*.exe
+*.out
+*.o
+*.obj
 sir_omp
 sir_omp.exe
+web/sir_omp
+web/sir_omp.exe
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
