@@ -1,0 +1,5 @@
+web/venv/
+web/__pycache__/
+*.pyc
+sir_omp
+sir_omp.exe

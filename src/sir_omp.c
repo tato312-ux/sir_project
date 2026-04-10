@@ -1,96 +1,150 @@
+#include <errno.h>
+#include <limits.h>
+#include <math.h>
+#include <omp.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <omp.h>
+#include <string.h>
 #include <time.h>
 
 #define S 0
 #define I 1
 #define R 2
 
+static double next_random(unsigned int *state) {
+    *state ^= *state << 13;
+    *state ^= *state >> 17;
+    *state ^= *state << 5;
+    return (double)(*state) / (double)UINT_MAX;
+}
+
+static void print_usage(const char *program_name) {
+    fprintf(stderr,
+            "Uso: %s <N> <steps> <beta> <gamma> <threads>\n"
+            "  N: tamano de la malla (entero > 0)\n"
+            "  steps: iteraciones (entero > 0)\n"
+            "  beta: probabilidad de contagio [0, 1]\n"
+            "  gamma: probabilidad de recuperacion [0, 1]\n"
+            "  threads: cantidad de hilos OpenMP (entero > 0)\n",
+            program_name);
+}
+
+static int parse_int_arg(const char *text, const char *name, int min_value) {
+    char *end_ptr = NULL;
+    long value = 0;
+
+    errno = 0;
+    value = strtol(text, &end_ptr, 10);
+    if (errno != 0 || end_ptr == text || *end_ptr != '\0' || value < min_value) {
+        fprintf(stderr, "Valor invalido para %s: %s\n", name, text);
+        exit(EXIT_FAILURE);
+    }
+
+    return (int)value;
+}
+
+static double parse_probability_arg(const char *text, const char *name) {
+    char *end_ptr = NULL;
+    double value = 0.0;
+
+    errno = 0;
+    value = strtod(text, &end_ptr);
+    if (errno != 0 || end_ptr == text || *end_ptr != '\0' || value < 0.0 || value > 1.0) {
+        fprintf(stderr, "Valor invalido para %s: %s\n", name, text);
+        exit(EXIT_FAILURE);
+    }
+
+    return value;
+}
+
 int main(int argc, char *argv[]) {
-    int N = atoi(argv[1]);
-    int steps = atoi(argv[2]);
-    double beta = atof(argv[3]);
-    double gamma = atof(argv[4]);
-    int threads = atoi(argv[5]);
+    if (argc != 6) {
+        print_usage(argv[0]);
+        return EXIT_FAILURE;
+    }
+
+    const int N = parse_int_arg(argv[1], "N", 1);
+    const int steps = parse_int_arg(argv[2], "steps", 1);
+    const double beta = parse_probability_arg(argv[3], "beta");
+    const double gamma = parse_probability_arg(argv[4], "gamma");
+    const int threads = parse_int_arg(argv[5], "threads", 1);
+    const size_t total = (size_t)N * (size_t)N;
+
+    int *grid = malloc(total * sizeof(int));
+    int *next = malloc(total * sizeof(int));
+    if (grid == NULL || next == NULL) {
+        fprintf(stderr, "No se pudo reservar memoria para una malla de %d x %d.\n", N, N);
+        free(grid);
+        free(next);
+        return EXIT_FAILURE;
+    }
 
     omp_set_num_threads(threads);
 
-    int total = N * N;
-
-    int **grid = malloc(N * sizeof(int *));
-    int **next = malloc(N * sizeof(int *));
-    for (int i = 0; i < N; i++) {
-        grid[i] = malloc(N * sizeof(int));
-        next[i] = malloc(N * sizeof(int));
+    for (size_t idx = 0; idx < total; idx++) {
+        grid[idx] = S;
     }
 
-    srand(time(NULL));
-
-    // Inicializar todo como susceptible
-    for (int i = 0; i < N; i++)
-        for (int j = 0; j < N; j++)
-            grid[i][j] = S;
-
-    // Infectado inicial
-    grid[N/2][N/2] = I;
+    grid[(N / 2) * N + (N / 2)] = I;
 
     for (int step = 0; step < steps; step++) {
+        memcpy(next, grid, total * sizeof(int));
 
-        // Copiar estados
-        for (int i = 0; i < N; i++)
-            for (int j = 0; j < N; j++)
-                next[i][j] = grid[i][j];
+        int S_count = 0;
+        int I_count = 0;
+        int R_count = 0;
 
-        int S_count = 0, I_count = 0, R_count = 0;
+        #pragma omp parallel
+        {
+            unsigned int seed = (unsigned int)time(NULL) ^
+                                (unsigned int)(step * 2654435761u) ^
+                                (unsigned int)(omp_get_thread_num() * 2246822519u);
 
-        #pragma omp parallel for reduction(+:S_count,I_count,R_count)
-        for (int i = 0; i < N; i++) {
-            for (int j = 0; j < N; j++) {
+            if (seed == 0u) {
+                seed = 1u;
+            }
 
-                if (grid[i][j] == S) {
-                    int infected_neighbors = 0;
+            #pragma omp for reduction(+:S_count, I_count, R_count)
+            for (int i = 0; i < N; i++) {
+                for (int j = 0; j < N; j++) {
+                    const int idx = i * N + j;
 
-                    // 4 vecinos
-                    if (i > 0 && grid[i-1][j] == I) infected_neighbors++;
-                    if (i < N-1 && grid[i+1][j] == I) infected_neighbors++;
-                    if (j > 0 && grid[i][j-1] == I) infected_neighbors++;
-                    if (j < N-1 && grid[i][j+1] == I) infected_neighbors++;
+                    if (grid[idx] == S) {
+                        int infected_neighbors = 0;
 
-                    double prob = 1 - (1 - beta) * infected_neighbors;
-                    double r = rand() / (double) RAND_MAX;
+                        if (i > 0 && grid[(i - 1) * N + j] == I) infected_neighbors++;
+                        if (i < N - 1 && grid[(i + 1) * N + j] == I) infected_neighbors++;
+                        if (j > 0 && grid[i * N + (j - 1)] == I) infected_neighbors++;
+                        if (j < N - 1 && grid[i * N + (j + 1)] == I) infected_neighbors++;
 
-                    if (r < prob)
-                        next[i][j] = I;
+                        if (infected_neighbors > 0) {
+                            const double infection_prob =
+                                1.0 - pow(1.0 - beta, infected_neighbors);
+                            const double random_value = next_random(&seed);
 
-                } else if (grid[i][j] == I) {
-                    double r = rand() / (double) RAND_MAX;
-                    if (r < gamma)
-                        next[i][j] = R;
+                            if (random_value < infection_prob) {
+                                next[idx] = I;
+                            }
+                        }
+                    } else if (grid[idx] == I) {
+                        const double random_value = next_random(&seed);
+                        if (random_value < gamma) {
+                            next[idx] = R;
+                        }
+                    }
+
+                    if (next[idx] == S) S_count++;
+                    if (next[idx] == I) I_count++;
+                    if (next[idx] == R) R_count++;
                 }
-
-                // conteo
-                if (next[i][j] == S) S_count++;
-                if (next[i][j] == I) I_count++;
-                if (next[i][j] == R) R_count++;
             }
         }
 
-        // copiar next → grid
-        for (int i = 0; i < N; i++)
-            for (int j = 0; j < N; j++)
-                grid[i][j] = next[i][j];
-
+        memcpy(grid, next, total * sizeof(int));
         printf("%d %d %d\n", S_count, I_count, R_count);
     }
 
-    return 0;
+    free(grid);
+    free(next);
+    return EXIT_SUCCESS;
 }
-
-
-
-
-
-
-
-
